@@ -8,8 +8,7 @@ import {
   toUserDTO,
   UserRow,
 } from "../types/models";
-
-const JWT_SECRET = process.env.JWT_SECRET || "rahasia_inventaris_2026";
+import { getJwtSecret } from "../utils/jwtSecret";
 
 export const activateAccount = async (
   req: Request,
@@ -82,7 +81,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       role: user.role,
     };
 
-    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "1d" });
+    const token = jwt.sign(payload, getJwtSecret(), { expiresIn: "1d" });
 
     res.json({
       message: "Login berhasil",

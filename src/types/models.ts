@@ -23,7 +23,7 @@ export interface GroupRow {
 export interface TranscriptRow {
   id: number;
   user_id: number;
-  image_url: string;
+  image_url: string | null;
   transcript_text: string;
   created_at: string;
 }

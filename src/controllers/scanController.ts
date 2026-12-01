@@ -1,8 +1,17 @@
 import { Response } from "express";
 import { v2 as cloudinary } from "cloudinary";
-import { GoogleGenAI } from "@google/genai";
 import initDB from "../database";
 import { AuthenticatedRequest, TranscriptRow } from "../types/models";
+import {
+  getOcrProviders,
+  OCR_PROVIDER_IDS,
+  transcribeHandwriting,
+} from "../services/ocr";
+import {
+  OcrAllProvidersFailedError,
+  OcrConfigurationError,
+  OcrProviderSelection,
+} from "../services/ocr/types";
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -10,7 +19,14 @@ cloudinary.config({
   api_secret: process.env.CLOUDINARY_API_SECRET,
 });
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+export const getOcrProviderStatus = (
+  _req: AuthenticatedRequest,
+  res: Response,
+): void => {
+  res.status(200).json({ providers: getOcrProviders() });
+};
 
 export const scanHandwriting = async (
   req: AuthenticatedRequest,
@@ -27,62 +43,96 @@ export const scanHandwriting = async (
       return;
     }
 
-    const isEnvReady =
-      Boolean(process.env.GEMINI_API_KEY) &&
-      Boolean(process.env.CLOUDINARY_CLOUD_NAME);
-
-    const imageBase64 = req.file.buffer.toString("base64");
-    const dataUri = `data:${req.file.mimetype};base64,${imageBase64}`;
-
-    let transcriptText = "";
-    let imageUrl = "";
-    let uploadedToCloud = false;
-
-    if (isEnvReady) {
-      const [aiResponse, cloudUpload] = await Promise.all([
-        ai.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: [
-            {
-              inlineData: {
-                mimeType: req.file.mimetype,
-                data: imageBase64,
-              },
-            },
-            "Transkripsikan seluruh tulisan tangan pada gambar ini menjadi teks digital yang rapi, akurat, dan mudah dibaca sesuai struktur aslinya tanpa menambah komentar lain.",
-          ],
-        }),
-        cloudinary.uploader.upload(dataUri, {
-          folder: "scan-transkrip",
-          resource_type: "image",
-        }),
-      ]);
-
-      transcriptText = aiResponse.text ?? "";
-      imageUrl = cloudUpload.secure_url;
-      uploadedToCloud = true;
-    } else {
-      transcriptText = "Ini contoh hasil transkrip simulasi (dummy).";
-      imageUrl = `memory://${req.file.originalname || "scan.jpg"}`;
+    if (!ALLOWED_IMAGE_TYPES.has(req.file.mimetype)) {
+      res.status(415).json({
+        message: "Format foto harus JPEG, PNG, atau WebP.",
+      });
+      return;
     }
 
+    const selectionValue: unknown = req.body?.provider ?? "auto";
+    const selectedProvider = OCR_PROVIDER_IDS.find(
+      (provider) => provider === selectionValue,
+    );
+    let selection: OcrProviderSelection;
+    if (selectionValue === "auto") {
+      selection = "auto";
+    } else if (selectedProvider) {
+      selection = selectedProvider;
+    } else {
+      res.status(400).json({
+        message: "Provider harus bernilai auto, gemini, qwen, atau claude.",
+      });
+      return;
+    }
+
+    const cloudinarySettings = [
+      process.env.CLOUDINARY_CLOUD_NAME,
+      process.env.CLOUDINARY_API_KEY,
+      process.env.CLOUDINARY_API_SECRET,
+    ];
+    const hasCloudinaryConfig = cloudinarySettings.every(Boolean);
+    if (cloudinarySettings.some(Boolean) && !hasCloudinaryConfig) {
+      res.status(503).json({
+        message: "Konfigurasi penyimpanan gambar belum lengkap.",
+        code: "IMAGE_STORAGE_MISCONFIGURED",
+      });
+      return;
+    }
+
+    const dataUri = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+    const [ocrResult, cloudUpload] = await Promise.all([
+      transcribeHandwriting(
+        { buffer: req.file.buffer, mimeType: req.file.mimetype },
+        selection,
+      ),
+      hasCloudinaryConfig
+        ? cloudinary.uploader.upload(dataUri, {
+            folder: "scan-transkrip",
+            resource_type: "image",
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const imageUrl = cloudUpload?.secure_url ?? null;
     const db = await initDB();
     await db.run(
       "INSERT INTO transcripts (user_id, image_url, transcript_text) VALUES (?, ?, ?)",
-      [req.user.id, imageUrl, transcriptText],
+      [req.user.id, imageUrl, ocrResult.transcript],
     );
 
     res.status(200).json({
-      message: uploadedToCloud
-        ? "Foto berhasil diunggah & ditranskripsikan"
-        : "Simulasi scan berhasil disimpan ke database",
+      message: "Tulisan tangan berhasil ditranskripsikan.",
       imageUrl,
-      transcript: transcriptText,
+      transcript: ocrResult.transcript,
+      provider: ocrResult.provider,
+      failedProviders: ocrResult.failedProviders,
     });
   } catch (error) {
-    console.error("Scan & Cloudinary error:", error);
-    res.status(500).json({
-      message: "Gagal memproses foto atau mengunggah ke Cloudinary.",
+    if (error instanceof OcrConfigurationError) {
+      res.status(503).json({
+        message: error.provider
+          ? `Provider ${error.provider} belum dikonfigurasi.`
+          : "Belum ada provider OCR yang dikonfigurasi.",
+        code: "OCR_PROVIDER_NOT_CONFIGURED",
+      });
+      return;
+    }
+
+    if (error instanceof OcrAllProvidersFailedError) {
+      console.error("OCR providers failed:", error.failedProviders);
+      res.status(502).json({
+        message: "Semua provider OCR gagal memproses gambar.",
+        code: "OCR_PROVIDERS_FAILED",
+        failedProviders: error.failedProviders,
+      });
+      return;
+    }
+
+    console.error("Scan processing failed:", error);
+    res.status(502).json({
+      message: "Gagal memproses gambar. Silakan coba kembali.",
+      code: "SCAN_PROCESSING_FAILED",
     });
   }
 };

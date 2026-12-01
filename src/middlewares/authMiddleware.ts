@@ -1,8 +1,7 @@
 import { Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { AuthenticatedRequest, JwtUserPayload, UserRole } from "../types/models";
-
-const JWT_SECRET = process.env.JWT_SECRET || "rahasia_inventaris_2026";
+import { getJwtSecret } from "../utils/jwtSecret";
 
 export const verifyToken = (
   req: AuthenticatedRequest,
@@ -18,7 +17,7 @@ export const verifyToken = (
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as JwtUserPayload;
+    const decoded = jwt.verify(token, getJwtSecret()) as JwtUserPayload;
     req.user = decoded;
     next();
   } catch {
