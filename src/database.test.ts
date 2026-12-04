@@ -55,12 +55,57 @@ test("existing transcript tables are migrated to allow scans without image stora
     const transcript = await db.get<{ image_url: string; transcript_text: string }>(
       "SELECT image_url, transcript_text FROM transcripts WHERE id = 1",
     );
+    const attendanceTable = await db.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'attendance_records'",
+    );
+    const settingsTable = await db.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'attendance_settings'",
+    );
+    const notificationTable = await db.get<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'notifications'",
+    );
+    const userColumns = await db.all<{ name: string }[]>(
+      "PRAGMA table_info(users)",
+    );
 
     assert.equal(imageUrlColumn?.notnull, 0);
     assert.deepEqual(transcript, {
       image_url: "https://example.com/scan.jpg",
       transcript_text: "existing transcript",
     });
+    assert.equal(attendanceTable?.name, "attendance_records");
+    assert.equal(settingsTable?.name, "attendance_settings");
+    assert.equal(notificationTable?.name, "notifications");
+    assert.ok(userColumns.some((column) => column.name === "name"));
+    assert.ok(userColumns.some((column) => column.name === "username"));
+    assert.ok(userColumns.some((column) => column.name === "created_by"));
+
+    await db.run(
+      `INSERT INTO attendance_records
+         (user_id, session_type, attendance_date, latitude, longitude,
+          accuracy_meters, created_at)
+       VALUES (1, 'check_in', '2026-12-03', -6.2, 106.8, 10, '2026-12-03T00:00:00.000Z')`,
+    );
+    await assert.rejects(
+      db.run(
+        `INSERT INTO attendance_records
+           (user_id, session_type, attendance_date, latitude, longitude,
+            accuracy_meters, created_at)
+         VALUES (1, 'check_in', '2026-12-03', -6.2, 106.8, 10, '2026-12-03T01:00:00.000Z')`,
+      ),
+      /UNIQUE constraint failed/,
+    );
+    await db.run(
+      `INSERT INTO users (id, name, username, email, password, role, is_active, created_by)
+       VALUES (2, 'Staff', 'staff.one', 'staff.one@example.com', 'hash', 'staff', 0, 1)`,
+    );
+    await assert.rejects(
+      db.run(
+        `INSERT INTO users (name, username, email, password, role, is_active)
+         VALUES ('Duplicate', 'STAFF.ONE', 'duplicate@example.com', 'hash', 'staff', 0)`,
+      ),
+      /UNIQUE constraint failed/,
+    );
 
     await db.close();
   } finally {

@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/src/server.js",
     "seed": "tsx seeders/seeder.ts",
-    "test": "tsx --test src/services/ocr/index.test.ts src/utils/jwtSecret.test.ts src/database.test.ts"
+    "test": "tsx --test src/services/ocr/index.test.ts src/utils/jwtSecret.test.ts src/utils/attendance.test.ts src/database.test.ts src/adminUsers.test.ts"
   },
   "keywords": [],
   "author": "",

@@ -108,12 +108,15 @@ export async function initDB(): Promise<Database> {
       CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT,
+        username TEXT,
         email TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL,
         role TEXT DEFAULT 'staff',
         group_id INTEGER,
         is_active INTEGER DEFAULT 0,
         activation_token TEXT,
+        created_by INTEGER,
+        FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
         FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE SET NULL
       );
 
@@ -125,6 +128,70 @@ export async function initDB(): Promise<Database> {
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
+
+      CREATE TABLE IF NOT EXISTS attendance_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        latitude REAL,
+        longitude REAL,
+        radius_meters REAL NOT NULL DEFAULT 100,
+        updated_by INTEGER,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (updated_by) REFERENCES users(id) ON DELETE SET NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS attendance_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        session_type TEXT NOT NULL CHECK (session_type IN ('check_in', 'check_out')),
+        attendance_date TEXT NOT NULL,
+        latitude REAL NOT NULL,
+        longitude REAL NOT NULL,
+        accuracy_meters REAL NOT NULL,
+        photo_url TEXT,
+        note TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE (user_id, attendance_date, session_type),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_attendance_records_date
+        ON attendance_records (attendance_date DESC, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        recipient_user_id INTEGER NOT NULL,
+        related_user_id INTEGER,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        read_at TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (recipient_user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (related_user_id) REFERENCES users(id) ON DELETE SET NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_notifications_recipient
+        ON notifications (recipient_user_id, read_at, created_at DESC);
+    `);
+
+    const userColumns = await db.all<{ name: string }[]>(
+      "PRAGMA table_info(users)",
+    );
+    if (!userColumns.some((column) => column.name === "name")) {
+      await db.exec("ALTER TABLE users ADD COLUMN name TEXT");
+    }
+    if (!userColumns.some((column) => column.name === "username")) {
+      await db.exec("ALTER TABLE users ADD COLUMN username TEXT");
+    }
+    if (!userColumns.some((column) => column.name === "created_by")) {
+      await db.exec(
+        "ALTER TABLE users ADD COLUMN created_by INTEGER REFERENCES users(id) ON DELETE SET NULL",
+      );
+    }
+    await db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username
+      ON users (username COLLATE NOCASE)
+      WHERE username IS NOT NULL AND username != '';
     `);
 
     const transcriptColumns = await db.all<

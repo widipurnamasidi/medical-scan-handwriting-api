@@ -26,9 +26,18 @@ app.get("/", (_req, res) => {
       "POST /api/activate",
       "POST /api/login",
       "GET  /api/me",
+      "GET  /api/users (admin)",
+      "POST /api/users (admin)",
+      "POST /api/users/:id/resend-activation (admin)",
+      "GET  /api/notifications",
+      "PATCH /api/notifications/:id/read",
       "POST /api/scan",
       "GET  /api/scan/providers",
       "GET  /api/transcripts",
+      "GET  /api/attendance",
+      "POST /api/attendance",
+      "GET  /api/attendance/settings (admin)",
+      "PUT  /api/attendance/settings (admin)",
     ],
   });
 });
