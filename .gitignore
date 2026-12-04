@@ -6,6 +6,9 @@ dist/
 .vercel/
 uploads/
 *.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
 *.sqlite3
 *.db
 *.log
